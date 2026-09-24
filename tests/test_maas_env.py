@@ -2,6 +2,7 @@ import argparse
 import importlib.util
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import ClassVar
@@ -27,6 +28,54 @@ class TestContainersFor(unittest.TestCase):
             maas_env.containers_for("foo", Mode.MULTI),
             ["foo-1", "foo-2", "foo-3"],
         )
+
+
+class TestFormatEnvironmentUrl(unittest.TestCase):
+    def test_formats_the_first_ip_as_the_maas_url(self):
+        self.assertEqual(
+            maas_env.format_environment_url(("10.0.0.10",)),
+            "http://10.0.0.10:5240/MAAS",
+        )
+
+    def test_multi_mode_uses_only_the_first_ip(self):
+        self.assertEqual(
+            maas_env.format_environment_url(("10.0.0.10", "10.0.0.11", "10.0.0.12")),
+            "http://10.0.0.10:5240/MAAS",
+        )
+
+    def test_missing_ip_is_displayed_as_unknown(self):
+        self.assertEqual(maas_env.format_environment_url(None), "-")
+
+
+class TestSqliteRegistrySchema(unittest.TestCase):
+    def test_fresh_schema_does_not_check_for_existing_columns(self):
+        class RecordingCursor:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+
+        class RecordingConnection:
+            def __init__(self, cursor):
+                self.cursor = cursor
+
+            def __enter__(self):
+                return self.cursor
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+        with tempfile.TemporaryDirectory() as data_home:
+            cursor = RecordingCursor()
+            registry = maas_env.SqliteRegistry.__new__(maas_env.SqliteRegistry)
+            registry.path = lambda: Path(data_home) / "maas-env" / "environments.db"
+            registry.connect = lambda: RecordingConnection(cursor)
+
+            registry.ensure_db()
+
+        self.assertEqual(len(cursor.statements), 1)
+        self.assertIn("CREATE TABLE IF NOT EXISTS environments", cursor.statements[0])
 
 
 class TestInstallInvocation(unittest.TestCase):

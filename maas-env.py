@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import logging
 import os
 import sqlite3
@@ -84,6 +85,13 @@ def containers_for(name: str, mode: Mode) -> list[str]:
     return [f"{name}-{i}" for i in (1, 2, 3)]
 
 
+def format_environment_url(ip_addresses: tuple[str, ...] | None) -> str:
+    """Format the MAAS URL using the first persisted node address."""
+    if not ip_addresses:
+        return "-"
+    return f"http://{ip_addresses[0]}:5240/MAAS"
+
+
 class ScriptTarget(NamedTuple):
     path: str
     target: NodeTarget
@@ -119,17 +127,22 @@ class Env:
     install_type: InstallType
     maas_channel: str | None
     created_at: str | None = None
+    ip_addresses: tuple[str, ...] | None = None
 
     @classmethod
     def from_row(cls, row: sqlite3.Row | None) -> Self | None:
         if row is None:
             return None
+        raw_ip_addresses = row["ip_addresses"]
         return cls(
             name=row["name"],
             mode=Mode(row["mode"]),
             install_type=InstallType(row["type"]),
             maas_channel=row["maas_channel"],
             created_at=row["created_at"],
+            ip_addresses=(
+                tuple(json.loads(raw_ip_addresses)) if raw_ip_addresses else None
+            ),
         )
 
 
@@ -186,7 +199,8 @@ class SqliteRegistry(Registry):
                     mode        TEXT NOT NULL,
                     type        TEXT NOT NULL,
                     maas_channel TEXT,
-                    created_at  TEXT NOT NULL
+                    created_at  TEXT NOT NULL,
+                    ip_addresses TEXT
                 )
                 """
             )
@@ -211,14 +225,15 @@ class SqliteRegistry(Registry):
             with self.connect() as cursor:
                 cursor.execute(
                     "INSERT OR REPLACE INTO environments "
-                    "(name, mode, type, maas_channel, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "(name, mode, type, maas_channel, created_at, ip_addresses) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
                     (
                         env.name,
                         str(env.mode),
                         str(env.install_type),
                         env.maas_channel,
                         datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        json.dumps(env.ip_addresses) if env.ip_addresses else None,
                     ),
                 )
         except sqlite3.Error as exc:
@@ -239,7 +254,7 @@ class SqliteRegistry(Registry):
         """Return all recorded environments, newest first."""
         with self.connect() as cursor:
             rows = cursor.execute(
-                "SELECT name, mode, type, maas_channel, created_at "
+                "SELECT name, mode, type, maas_channel, created_at, ip_addresses "
                 "FROM environments ORDER BY created_at DESC"
             ).fetchall()
         return [env for row in rows if (env := Env.from_row(row)) is not None]
@@ -249,7 +264,7 @@ class SqliteRegistry(Registry):
         try:
             with self.connect() as cursor:
                 row = cursor.execute(
-                    "SELECT name, mode, type, maas_channel, created_at "
+                    "SELECT name, mode, type, maas_channel, created_at, ip_addresses "
                     "FROM environments WHERE name = ?",
                     (name,),
                 ).fetchone()
@@ -821,6 +836,7 @@ class MaasEnv:
         self.lxd.ensure_project()
         network = self.lxd.create_network(spec.name)
         self.lxd.create_containers(containers, spec.ubuntu, str(profile_path), network)
+        ip_addresses = tuple(network.host_ip(index) for index in range(len(containers)))
 
         self.registry.add(
             Env(
@@ -828,6 +844,7 @@ class MaasEnv:
                 mode=spec.mode,
                 install_type=install.install_type,
                 maas_channel=install.registry_channel,
+                ip_addresses=ip_addresses,
             )
         )
 
@@ -881,15 +898,21 @@ class MaasEnv:
             log.info("No environments recorded (%s)", self.registry.path())
             return
 
-        header = f"{'NAME':<20} {'MODE':<8} {'TYPE':<6} {'CHANNEL':<16} CREATED"
+        urls = [format_environment_url(env.ip_addresses) for env in envs]
+        url_width = max(len("MAAS URL"), *(len(url) for url in urls))
+        header = (
+            f"{'NAME':<20} {'MODE':<8} {'TYPE':<6} {'MAAS URL':<{url_width}} "
+            f"{'CHANNEL':<16} CREATED"
+        )
         log.info(header)
         log.info("-" * len(header))
         for env in envs:
             log.info(
-                "%-20s %-8s %-6s %-16s %s",
+                f"%-20s %-8s %-6s %-{url_width}s %-16s %s",
                 env.name,
                 env.mode,
                 env.install_type,
+                format_environment_url(env.ip_addresses),
                 env.maas_channel or "-",
                 env.created_at,
             )
