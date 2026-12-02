@@ -1444,7 +1444,7 @@ class LogsCommand(Command):
 
     # The systemd unit that carries the MAAS logs, per install method.
     _UNITS: ClassVar = {
-        InstallType.SNAP: "snap.maas.supervisor",
+        InstallType.SNAP: "snap.maas.pebble.service",
         InstallType.DEB: "maas-regiond",
     }
 
