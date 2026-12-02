@@ -19,4 +19,5 @@ maas admin oidc-providers create -k \
     enabled=true \
     token_type="Opaque" \
     redirect_uri="http://$HOST_IP:5240/MAAS/r/login/oidc/callback" \
-    scopes='openid profile email offline_access'
+    scopes='openid profile email offline_access' \
+    vendor='Auth0'

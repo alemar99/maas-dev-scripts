@@ -17,3 +17,7 @@ sudo maas config-tls enable --yes \
    /var/snap/maas/common/certs/server.crt
 
 sudo snap restart maas
+
+HOST_IP="$(hostname -I | cut -d' ' -f1)"
+
+maas login admin "https://$HOST_IP:5443/MAAS/api/2.0" "$(sudo maas apikey --username maas)" -k
